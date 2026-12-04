@@ -19,11 +19,17 @@
 
 ## 构建产物
 
-`ROOTFS_PARTSIZE=2048`，目标 x86/64，会同时产出 squashfs 与 ext4 两种整盘镜像：
+`ROOTFS_PARTSIZE=2048`，目标 x86/64，**只构建一种镜像**：`*-ext4-combined.img.gz`。
 
-- **用 `*-ext4-combined.img.gz`**：根文件系统可写，导入 10G 盘后 `fdisk` + `resize2fs` 即可扩容；
-- 不要用 squashfs 版：只读根 + overlay，磁盘没有空闲时会退回 tmpfs，重启丢配置
-  （事故记录见 memory 仓库 `network/net-013-tmpfs.md`）。
+CI 在构建前把 ImageBuilder 的 `.config` 裁剪成：ext4 + GRUB + gzip，关掉
+
+- squashfs、rootfs.tar.gz
+- EFI 镜像、ISO
+- qcow2 / vdi / vmdk / vhdx
+
+原因：其余类型每个都是 GB 级，纯浪费 runner 时间；ext4 根可写，导入 10G 盘后
+`fdisk` + `resize2fs` 即可扩容（squashfs 版只读根 + overlay，磁盘没空闲时会退回
+tmpfs，重启丢配置，见 memory 仓库 `network/net-013-tmpfs.md`）。
 
 ## 首次启动
 

@@ -77,6 +77,28 @@ jobs:
           echo "IB_NAME=$NAME" >> "$GITHUB_ENV"
           echo "IB_VERSION=$VER" >> "$GITHUB_ENV"
 
+      - name: 裁剪镜像类型（只保留 ext4 combined）
+        run: |
+          set -euo pipefail
+          CONF=ib/.config
+          test -f "$CONF" || { echo "::error::找不到 $CONF"; exit 1; }
+          # 默认会构建 squashfs/ext4 + efi + iso + qcow2 + vdi + vmdk + vhdx + targz，
+          # 每个都是 GB 级，纯属浪费 runner 时间。这里只留 ext4 combined.img.gz。
+          for k in TARGET_ROOTFS_SQUASHFS TARGET_ROOTFS_TARGZ GRUB_EFI_IMAGES \
+                   ISO_IMAGES QCOW2_IMAGES VDI_IMAGES VMDK_IMAGES VHDX_IMAGES; do
+            sed -i "s/^CONFIG_${k}=y/# CONFIG_${k} is not set/" "$CONF"
+          done
+          for k in TARGET_ROOTFS_EXT4FS GRUB_IMAGES TARGET_IMAGES_GZIP; do
+            grep -q "^CONFIG_${k}=y" "$CONF" || { echo "::error::CONFIG_${k} 不是 y，镜像类型会不对"; exit 1; }
+          done
+          for k in TARGET_ROOTFS_SQUASHFS GRUB_EFI_IMAGES ISO_IMAGES QCOW2_IMAGES VDI_IMAGES VMDK_IMAGES VHDX_IMAGES; do
+            if grep -q "^CONFIG_${k}=y" "$CONF"; then
+              echo "::error::CONFIG_${k} 仍然是 y（上游 config 可能改名）"
+              exit 1
+            fi
+          done
+          grep -E 'CONFIG_(TARGET_ROOTFS_(EXT4FS|SQUASHFS)|GRUB_IMAGES|GRUB_EFI_IMAGES|ISO_IMAGES|QCOW2_IMAGES|VDI_IMAGES|VMDK_IMAGES|VHDX_IMAGES|TARGET_IMAGES_GZIP)' "$CONF"
+
       - name: 打上游 bug 兜底补丁
         run: |
           set -euo pipefail
@@ -194,20 +216,19 @@ jobs:
       - name: 校验 mihomo 已进镜像
         run: |
           set -euo pipefail
-          sudo apt-get install -y -qq squashfs-tools
-          ROOTFS="$IB/build_dir/target-x86_64_musl/linux-x86_64/root.squashfs"
-          test -f "$ROOTFS" || { echo "::error::找不到 root.squashfs"; exit 1; }
-          unsquashfs -ll "$ROOTFS" > /tmp/rootfs.list
-          for p in opt/mihomo/mihomo etc/init.d/mihomo etc/mihomo/mihomo.nft etc/mihomo/config.yaml; do
-            grep -q "/$p$" /tmp/rootfs.list || { echo "::error::镜像里缺少 $p"; exit 1; }
+          sudo apt-get install -y -qq e2fsprogs
+          ROOTFS=$(ls "$IB"/build_dir/target-*/linux-*/root.ext4 2>/dev/null | head -n1)
+          test -n "$ROOTFS" || { echo "::error::找不到 root.ext4（镜像类型被改过？）"; exit 1; }
+          for p in /opt/mihomo/mihomo /etc/init.d/mihomo /etc/mihomo/mihomo.nft /etc/mihomo/config.yaml; do
+            debugfs -R "stat $p" "$ROOTFS" 2>/dev/null | grep -q '^Inode:' \
+              || { echo "::error::镜像里缺少 $p"; exit 1; }
             echo "$p ok"
           done
-          grep -E 'opt/mihomo/' /tmp/rootfs.list | tee /tmp/core_line
           {
             echo ""
             echo "### 镜像内代理组件校验"
             echo '```'
-            cat /tmp/core_line
+            debugfs -R 'ls -l /opt/mihomo' "$ROOTFS" 2>/dev/null
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -229,10 +250,14 @@ jobs:
           set -euo pipefail
           mkdir -p out
           SRC="$IB/bin/targets/x86/64"
-          cp -v "$SRC"/*.img.gz "$SRC"/*.qcow2 "$SRC"/*.manifest "$SRC"/sha256sums out/ 2>/dev/null || \
-            cp -v "$SRC"/*.img.gz "$SRC"/*.manifest out/
+          ls -lh "$SRC"
+          # 只发 ext4 combined：所有镜像类型已在构建前裁剪，这里再兜底过滤一次
+          cp -v "$SRC"/*ext4-combined.img.gz out/
+          cp -v "$SRC"/*.manifest "$SRC"/sha256sums out/ 2>/dev/null || cp -v "$SRC"/*.manifest out/
           ( cd out && sha256sum ./* > SHA256SUMS.txt )
           ls -lh out
+          COUNT=$(ls -1 out/*.img.gz | wc -l)
+          [ "$COUNT" -eq 1 ] || { echo "::error::期望只产出 1 个镜像，实际 $COUNT 个"; exit 1; }
 
       - name: 写入构建摘要
         run: |
@@ -242,6 +267,7 @@ jobs:
             echo "- ImageBuilder: \`$IB_NAME\`"
             echo "- 包清单: \`packaging/packages.list\`"
             echo "- 首次启动脚本: \`files/etc/uci-defaults/99-default-script\`"
+            echo "- 镜像: 只有 \`*-ext4-combined.img.gz\`（其余类型在构建前裁剪）"
             echo "- mihomo: \`$MIHOMO_TAG\` → \`/opt/mihomo/mihomo\`（代理默认不启用）"
             echo "- root 密码: $PASSWORD_STATUS（missing = 未配 Secret，别刷）"
             echo ""
@@ -264,7 +290,8 @@ jobs:
             - 代理默认不启用，配置由 deploy.sh 推送
             - root 密码: ${{ env.PASSWORD_STATUS }}（missing = 未配 Secret，别刷）
 
-            **刷机**：用 `*-ext4-combined.img.gz`（可写根），磁盘给 10G；不要用 squashfs 版。
+            **唯一产物**：`*ext4-combined.img.gz`（可写根）。解压后导入 10G 磁盘，
+            首次启动 `fdisk` 扩分区 + `resize2fs`。
           files: out/*
           fail_on_unmatched_files: true
           prerelease: ${{ env.PASSWORD_STATUS != 'set' }}
