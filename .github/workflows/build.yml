@@ -99,6 +99,25 @@ jobs:
           done
           grep -E 'CONFIG_(TARGET_ROOTFS_(EXT4FS|SQUASHFS)|GRUB_IMAGES|GRUB_EFI_IMAGES|ISO_IMAGES|QCOW2_IMAGES|VDI_IMAGES|VMDK_IMAGES|VHDX_IMAGES|TARGET_IMAGES_GZIP)' "$CONF"
 
+          # x86 的镜像规则里 IMAGES-y := rootfs.img.gz 是无条件构建的（纯 rootfs，不可启动），
+          # 即使不发布也要花时间打一个 2G 的 img + gzip。这里把它从 IMAGES 里去掉。
+          X86MK=ib/target/linux/x86/image/Makefile
+          if [ -f "$X86MK" ]; then
+            if grep -qE '^[[:space:]]*IMAGES-y := rootfs\.img\.gz[[:space:]]*$' "$X86MK"; then
+              sed -i -E 's|^([[:space:]]*)IMAGES-y := rootfs\.img\.gz[[:space:]]*$|\1IMAGES-y :=|' "$X86MK"
+              if grep -q 'IMAGES-y := rootfs.img.gz' "$X86MK"; then
+                echo "::error::sed 未生效，rootfs.img.gz 还在 IMAGES 里"
+                exit 1
+              fi
+              echo "已从 IMAGES 移除 rootfs.img.gz"
+            else
+              echo "::warning::$X86MK 里没有 'IMAGES-y := rootfs.img.gz'，上游可能改过，跳过"
+            fi
+          else
+            echo "::warning::找不到 $X86MK，跳过 rootfs 裁剪"
+          fi
+          grep -n 'IMAGES-y' "$X86MK" | head -5 || true
+
       - name: 打上游 bug 兜底补丁
         run: |
           set -euo pipefail
