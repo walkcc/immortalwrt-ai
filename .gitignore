@@ -13,7 +13,13 @@
 /logs
 /feeds
 /feeds.conf
-/files
+# ImageBuilder 的 FILES= 目录：只跟踪我们自己写的配置，忽略 CI 生成的二进制/geodata
+/files/*
+!/files/etc/
+!/files/opt/
+/files/opt/mihomo/mihomo
+/files/opt/mihomo/*.dat
+/files/opt/mihomo/*.mmdb
 /target/linux/feeds
 /overlay
 /package/feeds

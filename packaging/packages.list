@@ -47,15 +47,20 @@ kmod-e1000e
 # ---- 转发/优化 ----
 kmod-nft-offload
 
-# ---- 磁盘工具：VM 扩盘后长 overlay 用 ----
+# ---- 磁盘工具：扩容根分区用（ext4 镜像 + resize2fs）----
 fdisk
 partx-utils
+sfdisk
+resize2fs
 
 # ---- 引导：BIOS 启动的 sysupgrade 需要（UEFI 可删）----
 grub2-bios-setup
 
-# ---- 代理 ----
-luci-app-openclash
+# ---- 代理：原生 mihomo（二进制与 geodata 由 CI 内置到 /opt/mihomo）----
+# TPROXY 需要内核模块；curl 供 healthcheck/update 脚本使用。
+# 不再安装 luci-app-openclash（见 net-012）。
+kmod-nft-tproxy
+curl
 
 # ---- 剔除：物理网卡驱动 ----
 -kmod-8139cp

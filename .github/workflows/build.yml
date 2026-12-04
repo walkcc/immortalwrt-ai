@@ -94,13 +94,12 @@ jobs:
           fi
           grep -q '\$(if \$(IB),:,awk' "$F" || { echo "::error::兜底补丁未生效，上游模板可能已变化"; exit 1; }
 
-      - name: 内置 mihomo 内核（OpenClash 的 clash_meta）
+      - name: 内置 mihomo 内核与 geodata
         env:
           MIHOMO_INPUT: ${{ github.event.inputs.mihomo }}
         run: |
           set -euo pipefail
-          # OpenClash 只认 /etc/openclash/core/clash_meta（见 openclash_core.sh），
-          # 内置后配合首次启动脚本里的 core_version=0 关掉它的自动下载。
+          # 原生部署：二进制放 /opt/mihomo/mihomo，geodata 放同一数据目录（mihomo -d）。
           # 注意：不要用 `curl ... | grep -m1` 或 `... | head`，pipefail 下会因 SIGPIPE 整步失败
           TAG="${MIHOMO_INPUT:-}"
           if [ -z "$TAG" ]; then
@@ -114,14 +113,23 @@ jobs:
           curl -fSL --retry 5 --retry-delay 5 -o /tmp/mihomo.gz "$URL"
           gzip -t /tmp/mihomo.gz
           gunzip -f /tmp/mihomo.gz
-          CORE_DIR=files/etc/openclash/core
-          mkdir -p "$CORE_DIR"
-          install -m 0755 /tmp/mihomo "$CORE_DIR/clash_meta"
-          "$CORE_DIR/clash_meta" -v > /tmp/mihomo_v.txt 2>&1 || { echo "::error::内置内核无法执行"; cat /tmp/mihomo_v.txt; exit 1; }
+          DEST=files/opt/mihomo
+          mkdir -p "$DEST"
+          install -m 0755 /tmp/mihomo "$DEST/mihomo"
+          "$DEST/mihomo" -v > /tmp/mihomo_v.txt 2>&1 || { echo "::error::内置内核无法执行"; cat /tmp/mihomo_v.txt; exit 1; }
           CORE_VER=$(awk 'NR==1{print;exit}' /tmp/mihomo_v.txt)
           echo "$CORE_VER"
+          echo "- mihomo: \`$CORE_VER\` → \`/opt/mihomo/mihomo\`" >> "$GITHUB_STEP_SUMMARY"
+          # geodata：mihomo 默认按大写文件名从 -d 目录读取
+          for pair in geoip.dat:GeoIP.dat geosite.dat:GeoSite.dat country.mmdb:Country.mmdb; do
+            SRC=${pair%%:*}; DST=${pair##*:}
+            echo "下载 geodata：$SRC → $DST"
+            curl -fSL --retry 5 --retry-delay 5 -o "$DEST/$DST" \
+              "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/$SRC"
+            test -s "$DEST/$DST" || { echo "::error::$DST 下载为空"; exit 1; }
+          done
+          ls -lh "$DEST"
           echo "MIHOMO_TAG=$TAG" >> "$GITHUB_ENV"
-          echo "- mihomo 内核: \`$CORE_VER\` → \`/etc/openclash/core/clash_meta\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: 注入 root 密码（来自仓库 Secret）
         env:
@@ -154,7 +162,7 @@ jobs:
             PACKAGES="$PKG_LIST" \
             FILES="$GITHUB_WORKSPACE/files" \
             EXTRA_IMAGE_NAME="ai-$STAMP" \
-            ROOTFS_PARTSIZE=1024 2>&1 | tee /tmp/build.log
+            ROOTFS_PARTSIZE=2048 2>&1 | tee /tmp/build.log
           rc=${PIPESTATUS[0]}
           set -e
           if [ "$rc" -ne 0 ]; then
@@ -170,11 +178,15 @@ jobs:
           sudo apt-get install -y -qq squashfs-tools
           ROOTFS="$IB/build_dir/target-x86_64_musl/linux-x86_64/root.squashfs"
           test -f "$ROOTFS" || { echo "::error::找不到 root.squashfs"; exit 1; }
-          unsquashfs -ll "$ROOTFS" | grep -E 'etc/openclash/core/clash_meta' | tee /tmp/core_line
-          test -s /tmp/core_line || { echo "::error::镜像里没有 /etc/openclash/core/clash_meta"; exit 1; }
+          unsquashfs -ll "$ROOTFS" > /tmp/rootfs.list
+          for p in opt/mihomo/mihomo etc/init.d/mihomo etc/mihomo/mihomo.nft etc/mihomo/config.yaml; do
+            grep -q "/$p$" /tmp/rootfs.list || { echo "::error::镜像里缺少 $p"; exit 1; }
+            echo "$p ok"
+          done
+          grep -E 'opt/mihomo/' /tmp/rootfs.list | tee /tmp/core_line
           {
             echo ""
-            echo "### 镜像内内核校验"
+            echo "### 镜像内代理组件校验"
             echo '```'
             cat /tmp/core_line
             echo '```'
@@ -211,7 +223,7 @@ jobs:
             echo "- ImageBuilder: \`$IB_NAME\`"
             echo "- 包清单: \`packaging/packages.list\`"
             echo "- 首次启动脚本: \`files/etc/uci-defaults/99-default-script\`"
-            echo "- mihomo 内核: \`$MIHOMO_TAG\` → /etc/openclash/core/clash_meta"
+            echo "- mihomo: \`$MIHOMO_TAG\` → \`/opt/mihomo/mihomo\`（代理默认不启用）"
             echo "- root 密码: $PASSWORD_STATUS（missing = 未配 Secret，别刷）"
             echo ""
             echo "### 产物"
@@ -229,8 +241,11 @@ jobs:
             - ImageBuilder: `${{ env.IB_NAME }}`
             - 包清单: `packaging/packages.list`
             - 首次启动脚本: `files/etc/uci-defaults/99-default-script`
-            - mihomo 内核: `${{ env.MIHOMO_TAG }}` → `/etc/openclash/core/clash_meta`
+            - mihomo: `${{ env.MIHOMO_TAG }}` → `/opt/mihomo/mihomo`（附 GeoIP/GeoSite/Country）
+            - 代理默认不启用，配置由 deploy.sh 推送
             - root 密码: ${{ env.PASSWORD_STATUS }}（missing = 未配 Secret，别刷）
+
+            **刷机**：用 `*-ext4-combined.img.gz`（可写根），磁盘给 10G；不要用 squashfs 版。
           files: out/*
           fail_on_unmatched_files: true
           prerelease: ${{ env.PASSWORD_STATUS != 'set' }}

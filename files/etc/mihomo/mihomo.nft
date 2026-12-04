@@ -1,0 +1,52 @@
+#!/usr/sbin/nft -f
+# 原生 mihomo 的透明代理规则（独立表，不依赖 fw4 内部链）。
+# 加载：nft -f /etc/mihomo/mihomo.nft
+# 卸载：nft delete table inet mihomo
+#
+# 配套策略路由（由部署/健康检查脚本负责增删）：
+#   ip rule add fwmark 0x2023 lookup 233
+#   ip route add local default dev lo table 233
+
+table inet mihomo {
+	# 内网与保留地址直连；不含 198.18.0.0/16（fake-ip 必须进代理）
+	set local_net {
+		type ipv4_addr
+		flags interval
+		elements = {
+			0.0.0.0/8,
+			10.0.0.0/8,
+			100.64.0.0/10,
+			127.0.0.0/8,
+			169.254.0.0/16,
+			172.16.0.0/12,
+			192.168.0.0/16,
+			224.0.0.0/4,
+			240.0.0.0/4
+		}
+	}
+
+	# DNS 劫持：LAN 客户端的 53 端口交给 dnsmasq，再由它转发到 7874
+	chain dns_hijack {
+		type nat hook prerouting priority dstnat; policy accept;
+		iifname != "br-lan" return
+		ip daddr 10.0.0.3 return
+		meta l4proto { tcp, udp } th dport 53 redirect to :53
+	}
+
+	# 透明代理：TCP + UDP 统一走 TPROXY
+	chain proxy_pre {
+		type filter hook prerouting priority mangle; policy accept;
+		iifname != "br-lan" return
+		ip daddr 10.0.0.3 return
+		ip daddr @local_net return
+		ip protocol icmp return
+		meta l4proto { tcp, udp } meta mark set 0x2023 tproxy to :7895 accept
+	}
+
+	# IPv6 尚未接入（见 net-004）；启用时补 ip6 rule / route 并打开这段
+	# chain proxy_pre6 {
+	# 	type filter hook prerouting priority mangle; policy accept;
+	# 	iifname != "br-lan" return
+	# 	meta l4proto { tcp, udp } meta mark set 0x2023 tproxy ip6 to :7895 accept
+	# }
+}

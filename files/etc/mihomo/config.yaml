@@ -1,0 +1,8 @@
+# 基础占位配置。
+# 真正的配置由 memory 仓库 network/router/scripts/render.sh 渲染、
+# deploy.sh 推送后覆盖本文件；这里只保证 mihomo 在没有订阅时也能安全启动
+# （直连、不接管 DNS、不开 external-controller）。
+mixed-port: 7890
+allow-lan: true
+mode: direct
+log-level: warning

@@ -5,6 +5,10 @@
 # __ROOT_PASSWORD__ 由 GitHub Actions 用仓库 Secret ROOT_PASSWORD 替换。
 # 如果没有被替换，说明是在本地/URL 方式直接用这个文件，此时跳过改密，
 # 避免把占位符当成真实密码写进固件。
+#
+# 代理：镜像内置原生 mihomo（/opt/mihomo/mihomo），但**默认不启用**。
+# 真正的配置由 memory 仓库 network/router/scripts/deploy.sh 渲染后推送，
+# 这里不写订阅、不碰 dnsmasq，避免没有配置时把全屋 DNS 带崩。
 
 set -u
 
@@ -17,22 +21,24 @@ uci set network.lan.netmask='255.255.255.0'
 uci set network.lan.gateway='10.0.0.1'
 uci set network.lan.dns='10.0.0.1'
 uci commit network
+
+# 这台只做旁路由：不发 DHCP、不发 RA、不做 DHCPv6，
+# 避免和主路由 10.0.0.1 抢地址池，也避免收一堆前缀。
+uci set dhcp.lan.ignore='1'
+uci set dhcp.lan.ra='disabled'
+uci set dhcp.lan.dhcpv6='disabled'
+uci commit dhcp
+
+# 时区与非标准端口上的代理配置无关，只是省得登录后手动改
+uci set system.@system[0].timezone='CST-8'
+uci set system.@system[0].zonename='Asia/Shanghai'
+uci commit system
+
 /etc/init.d/network restart
 
 # root 密码
 if [ "$ROOT_PASS" != "__ROOT_PASSWORD__" ] && [ -n "$ROOT_PASS" ]; then
 	printf '%s\n%s\n' "$ROOT_PASS" "$ROOT_PASS" | passwd root >/dev/null 2>&1
-fi
-
-# OpenClash：开机自启 + 使用镜像内置的 mihomo 内核
-if [ -x /etc/init.d/openclash ]; then
-	# core_type=Meta 走 /etc/openclash/core/clash_meta；
-	# core_version=0 让 OpenClash 跳过「按版本号自动下载内核」，
-	# 否则它发现内置内核版本号与云端不一致，会每次尝试去 GitHub 抓自己的 core。
-	uci set openclash.config.core_type='Meta'
-	uci set openclash.config.core_version='0'
-	uci commit openclash
-	/etc/init.d/openclash enable
 fi
 
 exit 0
