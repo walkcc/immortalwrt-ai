@@ -97,20 +97,35 @@ jobs:
       - name: 内置 mihomo 内核与 geodata
         env:
           MIHOMO_INPUT: ${{ github.event.inputs.mihomo }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # 原生部署：二进制放 /opt/mihomo/mihomo，geodata 放同一数据目录（mihomo -d）。
           # 注意：不要用 `curl ... | grep -m1` 或 `... | head`，pipefail 下会因 SIGPIPE 整步失败
           TAG="${MIHOMO_INPUT:-}"
           if [ -z "$TAG" ]; then
-            curl -fsSL -o /tmp/mihomo_release.json https://api.github.com/repos/MetaCubeX/mihomo/releases/latest
-            TAG=$(awk -F'"' '/"tag_name"/ {print $4; exit}' /tmp/mihomo_release.json)
+            # 从 releases/latest 的 302 取 tag。不要匿名调 api.github.com：
+            # runner 出口 IP 是共享的，很容易撞 60 次/小时的限流（403）。
+            TAG=$(curl -fsSI -o /dev/null -w '%{redirect_url}' \
+              https://github.com/MetaCubeX/mihomo/releases/latest 2>/dev/null \
+              | sed 's|.*/tag/||' | tr -d '\r\n') || TAG=""
+            if [ -z "$TAG" ] || [ "$TAG" = "latest" ]; then
+              echo "::warning::302 解析失败，回退 GitHub API（带 token）"
+              curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+                -o /tmp/mihomo_release.json \
+                https://api.github.com/repos/MetaCubeX/mihomo/releases/latest
+              TAG=$(awk -F'"' '/"tag_name"/ {print $4; exit}' /tmp/mihomo_release.json)
+            fi
           fi
           test -n "$TAG" || { echo "::error::解析 mihomo 版本失败"; exit 1; }
           echo "mihomo 版本：$TAG"
           URL="https://github.com/MetaCubeX/mihomo/releases/download/$TAG/mihomo-linux-amd64-$TAG.gz"
           echo "下载：$URL"
-          curl -fSL --retry 5 --retry-delay 5 -o /tmp/mihomo.gz "$URL"
+          code=$(curl -sSL --retry 5 --retry-delay 5 -o /tmp/mihomo.gz -w '%{http_code}' "$URL") || true
+          if [ "$code" != "200" ]; then
+            echo "::error::下载 mihomo 失败（HTTP $code）：$URL"
+            exit 1
+          fi
           gzip -t /tmp/mihomo.gz
           gunzip -f /tmp/mihomo.gz
           DEST=files/opt/mihomo
@@ -123,9 +138,13 @@ jobs:
           # geodata：mihomo 默认按大写文件名从 -d 目录读取
           for pair in geoip.dat:GeoIP.dat geosite.dat:GeoSite.dat country.mmdb:Country.mmdb; do
             SRC=${pair%%:*}; DST=${pair##*:}
-            echo "下载 geodata：$SRC → $DST"
-            curl -fSL --retry 5 --retry-delay 5 -o "$DEST/$DST" \
-              "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/$SRC"
+            GURL="https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/$SRC"
+            echo "下载 geodata：$GURL → $DST"
+            code=$(curl -sSL --retry 5 --retry-delay 5 -o "$DEST/$DST" -w '%{http_code}' "$GURL") || true
+            if [ "$code" != "200" ]; then
+              echo "::error::下载 $SRC 失败（HTTP $code）"
+              exit 1
+            fi
             test -s "$DEST/$DST" || { echo "::error::$DST 下载为空"; exit 1; }
           done
           ls -lh "$DEST"
