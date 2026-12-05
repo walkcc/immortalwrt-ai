@@ -20,6 +20,15 @@ uci set network.lan.ipaddr='10.0.0.3'
 uci set network.lan.netmask='255.255.255.0'
 uci set network.lan.gateway='10.0.0.1'
 uci set network.lan.dns='10.0.0.1'
+
+# 旁路由自己也要有 IPv6：只拿地址和默认路由，不申请前缀、不做下游 DHCPv6。
+# 没有 lan6 的话，纯 v6 节点（SBV6 只有 AAAA、CMIN2 是字面 v6）全部不可用。
+uci set network.lan6=interface
+uci set network.lan6.device='br-lan'
+uci set network.lan6.proto='dhcpv6'
+uci set network.lan6.reqaddress='try'
+uci set network.lan6.reqprefix='no'
+uci set network.lan6.delegate='0'
 uci commit network
 
 # 这台只做旁路由：不发 DHCP、不发 RA、不做 DHCPv6，
