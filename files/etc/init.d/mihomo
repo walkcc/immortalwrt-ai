@@ -28,6 +28,16 @@ start_service() {
 	procd_set_param stderr 1
 	procd_set_param limits nofile="65535 65535"
 	procd_close_instance
+
+	# nft 规则和策略路由不随重启保留，每次 start 幂等补上
+	if [ -f "$NFT_FILE" ]; then
+		nft -f "$NFT_FILE" 2>/dev/null || logger -t mihomo "加载 $NFT_FILE 失败"
+	else
+		logger -t mihomo "缺少 $NFT_FILE，跳过透明代理规则"
+	fi
+	ip route replace local default dev lo table 233 2>/dev/null
+	while ip rule del fwmark 0x2023 lookup 233 2>/dev/null; do :; done
+	ip rule add fwmark 0x2023 lookup 233 2>/dev/null
 }
 
 stop_service() {
