@@ -221,6 +221,7 @@ jobs:
             PROFILE=generic \
             PACKAGES="$PKG_LIST" \
             FILES="$GITHUB_WORKSPACE/files" \
+            DISABLED_SERVICES="mihomo" \
             EXTRA_IMAGE_NAME="ai-$STAMP" \
             ROOTFS_PARTSIZE=2048 2>&1 | tee /tmp/build.log
           rc=${PIPESTATUS[0]}

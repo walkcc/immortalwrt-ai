@@ -14,7 +14,8 @@
 
 - 二进制和 geodata 由 CI 放到 `/opt/mihomo/`（`mihomo`、`GeoIP.dat`、`GeoSite.dat`、`Country.mmdb`）；
 - 固件自带 `/etc/init.d/mihomo`、`/etc/mihomo/mihomo.nft` 和一份**直连兜底**配置；
-- **服务默认不启用，dnsmasq 也不指向 mihomo**。真正的配置由 memory 仓库
+- **服务默认不启用**（构建时传 `DISABLED_SERVICES=mihomo`；ImageBuilder 默认会把
+  所有 init 脚本 enable），dnsmasq 也不指向 mihomo。真正的配置由 memory 仓库
   `network/router/scripts/deploy.sh` 渲染、推送并启用，避免镜像里带订阅密钥。
 
 ## 构建产物
